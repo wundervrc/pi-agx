@@ -1,13 +1,18 @@
 # pi-agx
 
-Use Google Gemini from [Pi](https://pi.dev) through the [agx](https://github.com/xsser/agx)
-Gateway. `pi-agx` registers an `agx` provider in Pi's model picker and ships a small CLI
-to log in, run the gateway and switch between a local or remote endpoint.
+A thin, cross-platform [Pi](https://pi.dev) wrapper and `npx` package around
+[xsser/agx](https://github.com/xsser/agx).
 
-- **Pi extension**: adds the `AGX (Gemini Web)` provider plus an `/agx` command.
+All of the actual Gemini Web / BG3 protocol and gateway work is done by
+**[xsser/agx](https://github.com/xsser/agx)** (MIT). `pi-agx` simply wraps it so it is
+easy to install and use inside Pi across Linux, macOS and Windows:
+
+- **Pi extension**: registers `agx` in Pi's `/model` picker and adds `/agx` commands
+  (including a multi-account picker for users with multiple Google accounts/subscriptions).
 - **CLI**: `npx pi-agx` for setup, login, status and gateway management.
-- **Works on Linux, macOS and Windows**: the agx runtime is bundled as a single Python
-  zipapp, so nothing is compiled and no shell scripts are involved.
+- **Cross-platform bundle**: bundles `xsser/agx` as a single Python zipapp (`vendor/agx.pyz`)
+  with small Windows compatibility shims (`msvcrt`/Win32 process helpers) and Firefox/Zen/Helium
+  browser cookie support.
 
 ## Requirements
 
@@ -69,9 +74,11 @@ CI or a setup script.
 | Command | Effect |
 |---|---|
 | `/agx` or `/agx status` | Mode, Python version, cookie status, gateway health, base URL, protocol and model count. |
-| `/agx login` | Scan local browsers for a Gemini session (`agx login --chrome`). If that fails, Pi offers a paste fallback. |
+| `/agx login` | Scan local browsers for Gemini sessions across Google account slots `0..2`. If multiple accounts are found, opens an interactive picker sorted by tier (`Ultra` > `Pro` > `Fast`). Falls back to paste if browser scan fails. |
+| `/agx accounts` / `/agx switch` | Re-scan and switch between signed-in Google accounts (useful for multiple subscriptions). |
+| `/agx login --authuser 1` | Log in directly to a specific Google account slot (`u0`, `u1`, `u2`, ...). |
 | `/agx login paste` | Paste a Cookie or "Copy as cURL" string without leaving Pi. |
-| `/agx login --browser edge` | Limit the browser scan to one browser (`chrome`, `edge`, `brave`, `firefox`, `zen`, ...). |
+| `/agx login --browser zen` | Limit the browser scan to one browser (`chrome`, `edge`, `brave`, `arc`, `helium`, `zen`, `firefox`, `librewolf`, `floorp`). |
 | `/agx start` / `/agx stop` / `/agx restart` | Control the local gateway and refresh the model list. |
 | `/agx models` | Fetch live models from the gateway and re-register the provider. |
 | `/agx remote <url> [apiKey]` | Save and test a remote gateway. |
@@ -147,9 +154,11 @@ Run `npx pi-agx doctor` first. It reports every requirement and the exact reason
 
 ## Credits
 
-`pi-agx` is a thin Pi front end for [xsser/agx](https://github.com/xsser/agx), which does
-all of the actual Gemini work. The bundled `vendor/agx.pyz` is built from agx sources and
-distributed under agx's MIT license, reproduced in `vendor/UPSTREAM-AGX-LICENSE`.
+All credit for the Gemini Web client, BG3 protocol implementation and local API gateway goes
+to **[xsser/agx](https://github.com/xsser/agx)** (MIT). `pi-agx` is just a Pi extension
+wrapper, CLI and small cross-platform compatibility layer around it. The bundled
+`vendor/agx.pyz` is built from `xsser/agx` sources and distributed under its MIT license,
+reproduced in `vendor/UPSTREAM-AGX-LICENSE`.
 
 ## AI disclosure
 
