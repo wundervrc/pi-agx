@@ -2,6 +2,12 @@
 
 All notable changes to pi-agx are documented in this file.
 
+## [0.1.8]
+
+### Documentation
+
+- Add a prominent account-ban warning at the top of `README.md` noting reports on X and recommending alt accounts only.
+
 ## [0.1.7]
 
 ### Added

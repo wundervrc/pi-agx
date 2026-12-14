@@ -1,5 +1,12 @@
 # pi-agx
 
+> [!WARNING]
+> **Account ban risk:** There have been reports on X of users getting banned for using
+> Gemini Web cookie-bridging tools like `agx`. It is unclear how high the risk is, so
+> **do not use your main Google account**. I only tested this briefly and it worked,
+> so if any brave adventurers on alt accounts want to give it a spin, go ahead at your
+> own risk!
+
 A thin, cross-platform [Pi](https://pi.dev) wrapper and `npx` package around
 [xsser/agx](https://github.com/xsser/agx).
 
