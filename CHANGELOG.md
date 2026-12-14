@@ -2,6 +2,12 @@
 
 All notable changes to pi-agx are documented in this file.
 
+## [0.1.1]
+
+### Fixed
+
+- Normalize `bin` entry path in `package.json` (`bin/pi-agx.mjs`) so `npx pi-agx` resolves cleanly on npm 12+.
+
 ## [0.1.0]
 
 ### Added
