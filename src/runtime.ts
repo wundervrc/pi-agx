@@ -55,7 +55,19 @@ export interface PythonInfo {
 }
 
 export const DEFAULT_PORT = 18080;
-export const PI_AGX_VERSION = "0.1.0";
+
+function readPackageVersion(): string {
+  try {
+    const pkgPath = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "package.json");
+    const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: unknown };
+    if (typeof parsed.version === "string" && parsed.version.trim()) return parsed.version.trim();
+  } catch {
+    // Fall back when loaded from a mirrored temporary copy.
+  }
+  return "0.1.2";
+}
+
+export const PI_AGX_VERSION = readPackageVersion();
 
 const IS_WIN32 = process.platform === "win32";
 /** Upper bound for the `--version` probe so a broken interpreter cannot stall callers. */

@@ -2,6 +2,13 @@
 
 All notable changes to pi-agx are documented in this file.
 
+## [0.1.2]
+
+### Fixed
+
+- Use `fileURLToPath` and `pathToFileURL` in `bin/pi-agx.mjs` so dynamic ESM imports work natively on Windows (`ERR_UNSUPPORTED_ESM_URL_SCHEME`).
+- Read `PI_AGX_VERSION` dynamically from `package.json`.
+
 ## [0.1.1]
 
 ### Fixed

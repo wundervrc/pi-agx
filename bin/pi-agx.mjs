@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HELP = `pi-agx - Gemini models for Pi through the agx gateway
 
@@ -55,8 +56,8 @@ function stripTypes(code) {
 async function loadModules(packageRoot) {
   try {
     return {
-      runtime: await import(path.join(packageRoot, "src", "runtime.ts")),
-      gateway: await import(path.join(packageRoot, "src", "gateway.ts")),
+      runtime: await import(pathToFileURL(path.join(packageRoot, "src", "runtime.ts")).href),
+      gateway: await import(pathToFileURL(path.join(packageRoot, "src", "gateway.ts")).href),
     };
   } catch (err) {
     if (err?.code !== "ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING") throw err;
@@ -65,8 +66,8 @@ async function loadModules(packageRoot) {
   if (viaJiti) return viaJiti;
   const mirrored = mirrorTsModules(packageRoot);
   return {
-    runtime: await import(mirrored.runtime),
-    gateway: await import(mirrored.gateway),
+    runtime: await import(pathToFileURL(mirrored.runtime).href),
+    gateway: await import(pathToFileURL(mirrored.gateway).href),
   };
 }
 
@@ -95,7 +96,7 @@ async function loadWithJiti(packageRoot) {
       }
     }
     if (!jitiPath) return null;
-    const jiti = await import(jitiPath);
+    const jiti = await import(pathToFileURL(jitiPath).href);
     const create = jiti.createJiti ?? jiti.default?.createJiti ?? jiti.default;
     if (typeof create !== "function") return null;
     const loader = create(path.join(packageRoot, "noop.mjs"), { interopDefault: true });
@@ -153,7 +154,7 @@ function mirrorTsModules(packageRoot) {
   }
 }
 
-const packageRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // Shared modules use type annotations only; Node 22.6 - 22.17 gate stripping
 // behind a flag, so relaunch once with it before anything else happens.
