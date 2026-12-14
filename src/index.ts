@@ -54,6 +54,7 @@ interface UiContext {
   ui?: {
     notify?: (message: string, level?: string) => void;
     input?: (title: string, placeholder?: string) => Promise<string | undefined>;
+    select?: (title: string, options: string[]) => Promise<string | undefined>;
     setStatus?: (key: string, text: string | undefined) => void;
   };
 }
@@ -201,6 +202,16 @@ function parseLoginArgs(
   return { mode, browser, authuser };
 }
 
+/** Rank a successful `agx login` output by highest available Gemini model tier and extract masked email. */
+export function scoreLoginOutput(output: string): { score: number; tierLabel: string; email?: string } {
+  const emailMatch = /email=([^\s|]+)/i.exec(output);
+  const email = emailMatch?.[1]?.trim();
+  if (/MODE_CATEGORY_ULTRA|\b4 Carbon\b/i.test(output)) return { score: 300, tierLabel: "Ultra (4 Carbon)", email };
+  if (/MODE_CATEGORY_PRO|\b4 Neon\b/i.test(output)) return { score: 200, tierLabel: "Pro (4 Neon)", email };
+  if (/MODE_CATEGORY_FAST|\b4 Hydrogen\b/i.test(output)) return { score: 100, tierLabel: "Fast (4 Hydrogen)", email };
+  return { score: 50, tierLabel: "Auto", email };
+}
+
 /** Never echo pasted cookies or cURL text; only a coarse descriptor. */
 function describePaste(text: string): string {
   return /-H\s+|curl/i.test(text) ? "cURL command" : "cookie string";
@@ -310,29 +321,75 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
       return await runAgx(loginArgs, { timeoutMs: 120000 });
     };
 
-    notify(
-      ctx,
-      `pi-agx: scanning browser for a Gemini session${browser ? ` (${browser})` : ""}${authuser ? ` [authuser=${authuser}]` : ""}...`,
-    );
-    let result = await runBrowserScan(authuser);
-    if (result.code === 0) return true;
+    if (authuser) {
+      notify(ctx, `pi-agx: scanning browser for a Gemini session${browser ? ` (${browser})` : ""} [authuser=${authuser}]...`);
+      const result = await runBrowserScan(authuser);
+      if (result.code === 0) {
+        await runAgx(["config", "set", "auth.authuser", authuser], { timeoutMs: 15000 });
+        const ranked = scoreLoginOutput(`${result.stdout}\n${result.stderr}`);
+        notify(ctx, `pi-agx: logged in with authuser=${authuser} (${ranked.tierLabel}).`, "info");
+        return true;
+      }
+      const detail = lastLine(result.stderr || result.stdout);
+      notify(ctx, `pi-agx: login failed for authuser=${authuser} (exit ${result.code})${detail ? `: ${detail}` : ""}`, "error");
+      return false;
+    }
 
-    // Multi-account fallback: if no explicit slot was passed and slot 0 redirected to
-    // accounts.google.com, automatically probe authuser=1 and authuser=2.
-    if (!authuser && /accounts\.google\.com/i.test(`${result.stderr}\n${result.stdout}`)) {
-      for (const slot of ["1", "2"]) {
-        notify(ctx, `pi-agx: authuser=0 redirected; trying Google account slot authuser=${slot}...`);
-        const retrySlot = await runBrowserScan(slot);
-        if (retrySlot.code === 0) {
-          await runAgx(["config", "set", "auth.authuser", slot], { timeoutMs: 15000 });
-          notify(ctx, `pi-agx: logged in with authuser=${slot} (saved to agx config).`, "info");
-          return true;
-        }
-        result = retrySlot;
+    // Multi-account auto-selection: probe slots 0..2, rank by tier
+    // (Ultra/4 Carbon > Pro/4 Neon > Fast/4 Hydrogen > Auto), and let the user
+    // pick interactively when multiple Google accounts are signed in.
+    notify(ctx, `pi-agx: scanning browser for Gemini accounts${browser ? ` (${browser})` : ""} (probing slots 0-2)...`);
+    const candidates: Array<{ slot: string; score: number; tierLabel: string; email?: string }> = [];
+    let lastResult = await runBrowserScan("0");
+    if (lastResult.code === 0) {
+      candidates.push({ slot: "0", ...scoreLoginOutput(`${lastResult.stdout}\n${lastResult.stderr}`) });
+    }
+    for (const slot of ["1", "2"]) {
+      const probe = await runBrowserScan(slot);
+      if (probe.code === 0) {
+        candidates.push({ slot, ...scoreLoginOutput(`${probe.stdout}\n${probe.stderr}`) });
+      } else if (candidates.length === 0) {
+        lastResult = probe;
       }
     }
 
-    const detail = lastLine(result.stderr || result.stdout);
+    if (candidates.length > 0) {
+      const lastSyncedSlot = candidates.at(-1)?.slot;
+      candidates.sort((a, b) => b.score - a.score || Number(a.slot) - Number(b.slot));
+      let winner = candidates[0]!;
+
+      if (candidates.length > 1 && ctx.hasUI && typeof ctx.ui?.select === "function") {
+        const labels = candidates.map((c, idx) => {
+          const who = c.email ? ` (${c.email})` : "";
+          const rec = idx === 0 ? " (Recommended)" : "";
+          return `u${c.slot}${who}: ${c.tierLabel}${rec}`;
+        });
+        const picked = await ctx.ui.select("Select Google account for AGX", labels);
+        if (!picked) {
+          notify(ctx, "pi-agx: account selection cancelled.", "info");
+          return false;
+        }
+        const pickedIdx = labels.indexOf(picked);
+        if (pickedIdx >= 0 && candidates[pickedIdx]) {
+          winner = candidates[pickedIdx]!;
+        }
+      }
+
+      // Re-sync the chosen slot if a later probe overwrote session_state.json.
+      if (winner.slot !== lastSyncedSlot) {
+        await runBrowserScan(winner.slot);
+      }
+      await runAgx(["config", "set", "auth.authuser", winner.slot], { timeoutMs: 15000 });
+      const who = winner.email ? ` (${winner.email})` : "";
+      notify(
+        ctx,
+        `pi-agx: using authuser=${winner.slot}${who} [${winner.tierLabel}]. Run /agx accounts anytime to switch.`,
+        "info",
+      );
+      return true;
+    }
+
+    const detail = lastLine(lastResult.stderr || lastResult.stdout);
     if (ctx.hasUI && ctx.ui?.input) {
       const retry = await ctx.ui.input(`Browser login failed${detail ? `: ${detail}` : ""}. Paste a Cookie or Copy-as-cURL string instead (empty to cancel)`, "cookie: ... or curl ...");
       if (retry && retry.trim()) {
@@ -341,7 +398,7 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
         notify(ctx, `pi-agx: paste login failed (exit ${pasted.code}): ${lastLine(pasted.stderr || pasted.stdout)}`, "error");
       }
     }
-    notify(ctx, `pi-agx: login failed (exit ${result.code})${detail ? `: ${detail}` : ""}`, "error");
+    notify(ctx, `pi-agx: login failed (exit ${lastResult.code})${detail ? `: ${detail}` : ""}`, "error");
     return false;
   };
 
@@ -441,7 +498,9 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
             notify(ui, report);
             break;
           }
-          case "login": {
+          case "login":
+          case "accounts":
+          case "switch": {
             const ok = await runLogin(rest, ui);
             if (ok) await afterLogin(ui);
             break;

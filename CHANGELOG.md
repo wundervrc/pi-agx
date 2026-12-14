@@ -2,6 +2,12 @@
 
 All notable changes to pi-agx are documented in this file.
 
+## [0.1.6]
+
+### Added
+
+- Multi-account picker in `/agx login` and `/agx accounts` (alias `/agx switch`): probes Google account slots `0..2`, ranks them by tier (`Ultra / 4 Carbon` > `Pro / 4 Neon` > `Fast / 4 Hydrogen` > `Auto`), shows an interactive Pi selector when multiple accounts are found (with the highest tier recommended first) and persists the chosen `auth.authuser` slot.
+
 ## [0.1.5]
 
 ### Added
