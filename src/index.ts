@@ -164,10 +164,14 @@ async function loadCatalog(
   return { models: gateway.models.length > 0 ? gateway.models : DEFAULT_FALLBACK_MODELS, gateway };
 }
 
-/** Parse `/agx login` arguments: optional `chrome`/`paste` mode and `--browser <name>`. */
-function parseLoginArgs(tokens: string[], cfg: PiAgxConfig): { mode: "chrome" | "paste"; browser: string } {
+/** Parse `/agx login` arguments: optional `chrome`/`paste`, `--browser <name>`, and `--authuser <n>`. */
+function parseLoginArgs(
+  tokens: string[],
+  cfg: PiAgxConfig,
+): { mode: "chrome" | "paste"; browser: string; authuser?: string } {
   let mode: "chrome" | "paste" = "chrome";
   let browser = cfg.browser;
+  let authuser: string | undefined;
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i]!;
     if (token === "paste") mode = "paste";
@@ -179,8 +183,22 @@ function parseLoginArgs(tokens: string[], cfg: PiAgxConfig): { mode: "chrome" | 
         i += 1;
       }
     } else if (token.startsWith("--browser=")) browser = token.slice("--browser=".length);
+    else if (token === "--authuser" || token === "-u") {
+      const value = tokens[i + 1];
+      if (value && /^\d+$/.test(value)) {
+        authuser = value;
+        i += 1;
+      }
+    } else if (token.startsWith("--authuser=")) {
+      const value = token.slice("--authuser=".length);
+      if (/^\d+$/.test(value)) authuser = value;
+    } else if (/^u\d+$/i.test(token)) {
+      authuser = token.slice(1);
+    } else if (!token.startsWith("-") && /^[a-z0-9_-]+$/i.test(token) && !browser) {
+      browser = token;
+    }
   }
-  return { mode, browser };
+  return { mode, browser, authuser };
 }
 
 /** Never echo pasted cookies or cURL text; only a coarse descriptor. */
@@ -265,7 +283,7 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
   };
 
   const runLogin = async (args: string[], ctx: UiContext): Promise<boolean> => {
-    const { mode, browser } = parseLoginArgs(args, cfg);
+    const { mode, browser, authuser } = parseLoginArgs(args, cfg);
     if (mode === "paste") {
       if (!ctx.hasUI || !ctx.ui?.input) {
         notify(ctx, "pi-agx: paste login needs an interactive UI. Run `pi-agx login` in a terminal instead.", "warning");
@@ -274,7 +292,9 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
       const pasted = await ctx.ui.input("Paste Gemini Cookie or Copy-as-cURL string", "cookie: ... or curl ...");
       if (!pasted || !pasted.trim()) return false;
       notify(ctx, `pi-agx: importing ${describePaste(pasted)} from stdin...`);
-      const result = await runAgx(["login", "--from-stdin"], { stdin: pasted, timeoutMs: 120000 });
+      const pasteArgs = ["login", "--from-stdin"];
+      if (authuser) pasteArgs.push("--authuser", authuser);
+      const result = await runAgx(pasteArgs, { stdin: pasted, timeoutMs: 120000 });
       if (result.code !== 0) {
         notify(ctx, `pi-agx: login failed (exit ${result.code}): ${redactSecrets(lastLine(result.stderr || result.stdout), pasted)}`, "error");
         return false;
@@ -282,12 +302,36 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
       return true;
     }
 
-    // Browser scan: `agx login --chrome [--browser <name>]`.
-    const loginArgs = ["login", "--chrome"];
-    if (browser && browser !== "auto") loginArgs.push("--browser", browser);
-    notify(ctx, `pi-agx: scanning browser for a Gemini session${browser ? ` (${browser})` : ""}...`);
-    const result = await runAgx(loginArgs, { timeoutMs: 120000 });
+    // Browser scan: `agx login --chrome [--browser <name>] [--authuser <n>]`.
+    const runBrowserScan = async (slot?: string) => {
+      const loginArgs = ["login", "--chrome"];
+      if (browser && browser !== "auto") loginArgs.push("--browser", browser);
+      if (slot) loginArgs.push("--authuser", slot);
+      return await runAgx(loginArgs, { timeoutMs: 120000 });
+    };
+
+    notify(
+      ctx,
+      `pi-agx: scanning browser for a Gemini session${browser ? ` (${browser})` : ""}${authuser ? ` [authuser=${authuser}]` : ""}...`,
+    );
+    let result = await runBrowserScan(authuser);
     if (result.code === 0) return true;
+
+    // Multi-account fallback: if no explicit slot was passed and slot 0 redirected to
+    // accounts.google.com, automatically probe authuser=1 and authuser=2.
+    if (!authuser && /accounts\.google\.com/i.test(`${result.stderr}\n${result.stdout}`)) {
+      for (const slot of ["1", "2"]) {
+        notify(ctx, `pi-agx: authuser=0 redirected; trying Google account slot authuser=${slot}...`);
+        const retrySlot = await runBrowserScan(slot);
+        if (retrySlot.code === 0) {
+          await runAgx(["config", "set", "auth.authuser", slot], { timeoutMs: 15000 });
+          notify(ctx, `pi-agx: logged in with authuser=${slot} (saved to agx config).`, "info");
+          return true;
+        }
+        result = retrySlot;
+      }
+    }
+
     const detail = lastLine(result.stderr || result.stdout);
     if (ctx.hasUI && ctx.ui?.input) {
       const retry = await ctx.ui.input(`Browser login failed${detail ? `: ${detail}` : ""}. Paste a Cookie or Copy-as-cURL string instead (empty to cancel)`, "cookie: ... or curl ...");

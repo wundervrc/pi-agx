@@ -2,6 +2,13 @@
 
 All notable changes to pi-agx are documented in this file.
 
+## [0.1.5]
+
+### Added
+
+- Support `--authuser <n>` / `-u <n>` / `u<n>` in `/agx login` for multi-account Google browsers.
+- Automatically probe `authuser=1` and `authuser=2` (and persist the working slot via `agx config set auth.authuser <n>`) when `authuser=0` redirects to `accounts.google.com`.
+
 ## [0.1.4]
 
 ### Fixed

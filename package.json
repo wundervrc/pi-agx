@@ -1,6 +1,6 @@
 {
   "name": "pi-agx",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Pi extension and CLI that routes Pi's model picker to Google Gemini models through the local agx gateway (or any compatible remote gateway).",
   "license": "MIT",
   "author": "wundervrc",
