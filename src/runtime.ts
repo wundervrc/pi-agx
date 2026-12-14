@@ -69,7 +69,7 @@ function readPackageVersion(): string {
   } catch {
     // Fall back when package.json is unavailable.
   }
-  return "0.1.4";
+  return "0.1.7";
 }
 
 export const PI_AGX_VERSION = readPackageVersion();

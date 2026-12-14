@@ -2,6 +2,14 @@
 
 All notable changes to pi-agx are documented in this file.
 
+## [0.1.7]
+
+### Added
+
+- Pi TUI footer status badge (`agx: u<N> · local`, `agx: remote`, `agx: logged out`) when an `agx/*` model is active, automatically cleared on other providers and refreshed on `/agx login`, `/agx logout`, `/agx remote` and `/agx local`.
+- Interactive `/agx menu` picker for Status, Switch Google account, Refresh models, Restart gateway and Toggle protocol.
+- `readLocalAgxAccount` helper with strict numeric `authuser` validation and hardened `maskEmail` checks.
+
 ## [0.1.6]
 
 ### Added
