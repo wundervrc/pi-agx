@@ -30,6 +30,11 @@ export interface LocalGatewayConfig {
   host: string;
 }
 
+export interface LocalAgxAccount {
+  authuser?: string;
+  email?: string;
+}
+
 export interface RunAgxOptions {
   /** Text piped to the child process stdin. Stdin is closed right after writing. */
   stdin?: string;
@@ -331,6 +336,49 @@ export function readLocalGatewayConfig(agxHome: string = getAgxHomeDir()): Local
     apiKey,
     host: host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host,
   };
+}
+
+function normalizeAuthuser(value: unknown): string | undefined {
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0) return String(value);
+  const str = asString(value);
+  return str && /^\d+$/.test(str) ? str : undefined;
+}
+
+function maskEmail(raw: string): string {
+  const trimmed = raw.trim();
+  const at = trimmed.indexOf("@");
+  if (at > 0 && at < trimmed.length - 1) {
+    const local = trimmed.slice(0, at);
+    const domain = trimmed.slice(at + 1);
+    if (/^[^*]{0,2}\*{2,}$/.test(local) || /^[^.]{1,2}\.{3}[^.]{0,2}$/.test(local)) return trimmed;
+    const prefix = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+    return `${prefix}***@${domain}`;
+  }
+  return maskSecret(trimmed);
+}
+
+/**
+ * Read non-secret local account metadata (`authuser` and masked `email`) from
+ * `<agxHome>/session_state.json` and `<agxHome>/config.json`. Returns null when
+ * neither file yields account info or files are absent/corrupt. Never reads
+ * `cookie.txt` or exposes tokens.
+ */
+export function readLocalAgxAccount(agxHome: string = getAgxHomeDir()): LocalAgxAccount | null {
+  const state = readJsonObject(path.join(agxHome, "session_state.json"));
+  const config = readJsonObject(path.join(agxHome, "config.json"));
+  const configAuth = config && typeof config.auth === "object" && config.auth !== null && !Array.isArray(config.auth)
+    ? (config.auth as Record<string, unknown>)
+    : null;
+
+  const authuser = normalizeAuthuser(state?.authuser) ?? normalizeAuthuser(configAuth?.authuser);
+  const rawEmail = asString(state?.email);
+  const email = rawEmail ? maskEmail(rawEmail) : undefined;
+
+  if (!authuser && !email) return null;
+  const account: LocalAgxAccount = {};
+  if (authuser) account.authuser = authuser;
+  if (email) account.email = email;
+  return account;
 }
 
 export function getAgxCookiePath(agxHome: string = getAgxHomeDir()): string {

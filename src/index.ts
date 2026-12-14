@@ -28,6 +28,7 @@ import {
   hasLocalCookie,
   loadPiAgxConfig,
   maskSecret,
+  readLocalAgxAccount,
   readLocalGatewayConfig,
   PI_AGX_VERSION,
   runAgx,
@@ -51,12 +52,40 @@ type NotifyLevel = "info" | "warning" | "error";
 
 interface UiContext {
   hasUI?: boolean;
+  model?: { provider?: string };
   ui?: {
     notify?: (message: string, level?: string) => void;
     input?: (title: string, placeholder?: string) => Promise<string | undefined>;
     select?: (title: string, options: string[]) => Promise<string | undefined>;
     setStatus?: (key: string, text: string | undefined) => void;
   };
+}
+
+function updateStatusBadge(
+  ctx: UiContext | undefined,
+  cfg: PiAgxConfig,
+  providerId: string | undefined,
+): void {
+  try {
+    if (typeof ctx?.ui?.setStatus !== "function") return;
+    if (providerId !== PROVIDER_ID) {
+      ctx.ui.setStatus(PROVIDER_ID, undefined);
+      return;
+    }
+    if (cfg.mode === "remote") {
+      ctx.ui.setStatus(PROVIDER_ID, "agx: remote");
+      return;
+    }
+    if (!hasLocalCookie()) {
+      ctx.ui.setStatus(PROVIDER_ID, "agx: logged out");
+      return;
+    }
+    const account = readLocalAgxAccount();
+    const label = account?.authuser ? `agx: u${account.authuser} · local` : "agx: local";
+    ctx.ui.setStatus(PROVIDER_ID, label);
+  } catch {
+    // UI status failures must never break session or command handling.
+  }
 }
 
 function notify(ctx: UiContext | undefined, message: string, level: NotifyLevel = "info"): void {
@@ -102,7 +131,7 @@ async function withTimeout<T>(fn: (signal: AbortSignal) => Promise<T>, ms: numbe
  */
 export function registerAgxProvider(
   pi: Pick<ExtensionAPI, "registerProvider">,
-  cfg: PiAgxConfig,
+  _cfg: PiAgxConfig,
   models: PiModelDef[],
   endpoint: ResolvedEndpoint,
 ): void {
@@ -166,7 +195,7 @@ async function loadCatalog(
 }
 
 /** Parse `/agx login` arguments: optional `chrome`/`paste`, `--browser <name>`, and `--authuser <n>`. */
-function parseLoginArgs(
+export function parseLoginArgs(
   tokens: string[],
   cfg: PiAgxConfig,
 ): { mode: "chrome" | "paste"; browser: string; authuser?: string } {
@@ -219,6 +248,7 @@ function describePaste(text: string): string {
 
 export default function piAgxExtension(pi: ExtensionAPI): void {
   let cfg = loadPiAgxConfig();
+  let activeProviderId: string | undefined;
   const configPath = getPiAgxConfigPath();
 
   const persist = (next: Partial<PiAgxConfig>): void => {
@@ -246,6 +276,7 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
 
   const onStartup = async (ctx: UiContext): Promise<void> => {
     cfg = loadPiAgxConfig(configPath);
+    activeProviderId = ctx.model?.provider;
     try {
       const allowStart = cfg.mode === "local" && cfg.autoStart && hasLocalCookie();
       const needsWork = cfg.mode === "remote" ? Boolean(cfg.remoteUrl) : allowStart || hasLocalCookie();
@@ -261,12 +292,21 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
     } catch (err) {
       await refreshProvider(DEFAULT_FALLBACK_MODELS);
       notify(ctx, `pi-agx: startup check failed (${errText(err)})`, "warning");
+    } finally {
+      updateStatusBadge(ctx, cfg, activeProviderId);
     }
   };
 
   // Async work runs here (not in the factory) so Pi startup is not blocked.
   pi.on("session_start", async (_event: unknown, ctx: unknown) => {
     await onStartup((ctx ?? {}) as UiContext);
+  });
+
+  pi.on("model_select", (event: unknown, ctx: unknown) => {
+    const modelEvent = (event ?? {}) as { model?: { provider?: string } };
+    const ui = (ctx ?? {}) as UiContext;
+    activeProviderId = modelEvent.model?.provider ?? ui.model?.provider;
+    updateStatusBadge(ui, cfg, activeProviderId);
   });
 
   const statusReport = async (): Promise<string> => {
@@ -406,6 +446,7 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
     notify(ctx, "pi-agx: logged in. Starting local gateway...");
     const gateway = await ensureLocalGateway(cfg, { pollMs: 5000 });
     await refreshProvider(gateway.models);
+    updateStatusBadge(ctx, cfg, ctx.model?.provider ?? activeProviderId);
     if (gateway.running) notify(ctx, `pi-agx: gateway ready at ${gateway.baseUrl} with ${gateway.models.length} models`, "info");
     else notify(ctx, `pi-agx: ${gateway.error ?? "gateway not running"}`, "warning");
   };
@@ -446,6 +487,7 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
     const health = await checkGatewayHealth(endpoint.baseUrl, endpoint.apiKey);
     persist({ mode: "remote", remoteUrl: url, remoteApiKey: apiKey });
     await refreshProvider(health.models.length > 0 ? health.models : DEFAULT_FALLBACK_MODELS);
+    updateStatusBadge(ctx, cfg, ctx.model?.provider ?? activeProviderId);
     if (health.ok) notify(ctx, `pi-agx: remote gateway at ${endpoint.baseUrl} is healthy (${health.models.length} models)`, "info");
     else notify(ctx, `pi-agx: remote saved, but health check failed: ${health.error ?? "unknown error"}`, "warning");
   };
@@ -454,6 +496,7 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
     persist({ mode: "local" });
     const catalog = await loadCatalog(cfg, { allowStart: true, timeoutMs: COMMAND_TIMEOUT_MS });
     await refreshProvider(catalog.models);
+    updateStatusBadge(ctx, cfg, ctx.model?.provider ?? activeProviderId);
     const endpoint = resolveEndpoint(cfg);
     notify(ctx, `pi-agx: local mode -> ${endpoint.baseUrl} (${catalog.models.length} models)`, "info");
   };
@@ -473,10 +516,52 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
     notify(ctx, `pi-agx: protocol set to ${api} (${endpoint.baseUrl})`, "info");
   };
 
+  const menuCommand = async (ctx: UiContext): Promise<void> => {
+    if (!ctx.hasUI || typeof ctx.ui?.select !== "function") {
+      notify(ctx, "pi-agx: subcommands: status, login, logout, start, stop, restart, models, remote, local, protocol, menu", "info");
+      return;
+    }
+    const options = [
+      "Status",
+      "Switch Google account",
+      "Refresh models",
+      "Restart gateway",
+      "Toggle protocol (anthropic/openai)",
+    ];
+    const picked = await ctx.ui.select("AGX Menu", options);
+    if (!picked) return;
+    switch (picked) {
+      case "Status": {
+        notify(ctx, await statusReport());
+        break;
+      }
+      case "Switch Google account": {
+        const ok = await runLogin([], ctx);
+        if (ok) await afterLogin(ctx);
+        break;
+      }
+      case "Refresh models": {
+        const models = await liveModels();
+        await refreshProvider(models);
+        notify(ctx, `pi-agx: ${models.length} models: ${models.map((m) => m.id).join(", ")}`, "info");
+        break;
+      }
+      case "Restart gateway": {
+        await gatewayCommand("restart", ctx);
+        break;
+      }
+      case "Toggle protocol (anthropic/openai)": {
+        const nextApi = cfg.api === "anthropic-messages" ? "openai" : "anthropic";
+        await protocolCommand([nextApi], ctx);
+        break;
+      }
+    }
+  };
+
   pi.registerCommand("agx", {
-    description: "Manage AGX (Gemini via agx): status, login, start/stop/restart, models, remote, local, protocol",
+    description: "Manage AGX (Gemini via agx): menu, status, login, start/stop/restart, models, remote, local, protocol",
     getArgumentCompletions: (prefix: string) => {
-      const subcommands = ["status", "login", "logout", "start", "stop", "restart", "models", "remote", "local", "protocol"];
+      const subcommands = ["menu", "status", "login", "logout", "start", "stop", "restart", "models", "remote", "local", "protocol"];
       const items = subcommands
         .filter((name) => name.startsWith(prefix.trim()))
         .map((name) => ({ value: name, label: name }));
@@ -518,6 +603,7 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
             }
             await stopLocalGateway();
             await refreshProvider(DEFAULT_FALLBACK_MODELS);
+            updateStatusBadge(ui, cfg, ui.model?.provider ?? activeProviderId);
             break;
           }
           case "start":
@@ -544,8 +630,12 @@ export default function piAgxExtension(pi: ExtensionAPI): void {
             await protocolCommand(rest, ui);
             break;
           }
+          case "menu": {
+            await menuCommand(ui);
+            break;
+          }
           default: {
-            notify(ui, `pi-agx: unknown subcommand "${sub}". Try /agx status, login, start, stop, restart, models, remote, local, protocol`, "warning");
+            notify(ui, `pi-agx: unknown subcommand "${sub}". Try /agx menu, status, login, start, stop, restart, models, remote, local, protocol`, "warning");
           }
         }
       } catch (err) {

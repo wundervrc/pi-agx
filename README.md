@@ -74,6 +74,7 @@ CI or a setup script.
 | Command | Effect |
 |---|---|
 | `/agx` or `/agx status` | Mode, Python version, cookie status, gateway health, base URL, protocol and model count. |
+| `/agx menu` | Open an interactive menu for status, switching Google accounts, refreshing models, restarting the gateway, or toggling the protocol. |
 | `/agx login` | Scan local browsers for Gemini sessions across Google account slots `0..2`. If multiple accounts are found, opens an interactive picker sorted by tier (`Ultra` > `Pro` > `Fast`). Falls back to paste if browser scan fails. |
 | `/agx accounts` / `/agx switch` | Re-scan and switch between signed-in Google accounts (useful for multiple subscriptions). |
 | `/agx login --authuser 1` | Log in directly to a specific Google account slot (`u0`, `u1`, `u2`, ...). |
@@ -87,6 +88,10 @@ CI or a setup script.
 
 After `/agx login`, the provider is re-registered immediately with the live model list,
 so `/model` shows the new models without restarting Pi.
+
+When an `agx` model is active, Pi's TUI footer status badge displays the current mode
+and account slot (for example `agx: u1 · local`, `agx: local`, `agx: remote`, or
+`agx: logged out`).
 
 Startup never blocks on the network: gateway checks run in the background with a short
 timeout, and the extension falls back to the bundled model list (`gemini-4-neon`,

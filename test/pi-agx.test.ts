@@ -21,7 +21,12 @@ import {
   redactSecrets,
   resolveEndpoint,
 } from "../src/gateway.ts";
-import piAgxExtension, { NOT_LOGGED_IN_KEY, registerAgxProvider } from "../src/index.ts";
+import piAgxExtension, {
+  NOT_LOGGED_IN_KEY,
+  parseLoginArgs,
+  registerAgxProvider,
+  scoreLoginOutput,
+} from "../src/index.ts";
 import {
   detectPython,
   getAgxHomeDir,
@@ -33,6 +38,7 @@ import {
   maskSecret,
   normalizeConfig,
   PI_AGX_VERSION,
+  readLocalAgxAccount,
   readLocalGatewayConfig,
   resetPythonCache,
   runAgx,
@@ -555,9 +561,8 @@ describe("fallback models", () => {
 });
 
 describe("Pi extension", () => {
-  let ctx: { home: string; agxHome: string };
   before(() => {
-    ctx = testHome();
+    testHome();
   });
 
   it("registers the agx provider and /agx command on load", () => {
@@ -708,5 +713,165 @@ describe("bin/pi-agx.mjs", () => {
     const local = await runNode([cli, "local"], env);
     assert.equal(local.code, 0, local.stderr);
     assert.equal(JSON.parse(readFileSync(path.join(cliCtx.home, ".pi", "agent", "agx.json"), "utf8")).mode, "local");
+  });
+});
+
+describe("login helpers, account metadata, status badge, and /agx menu", () => {
+  it("scores login output tiers in priority order and extracts masked email", () => {
+    const ultra = scoreLoginOutput("ok | email=al***@example.com | tier=MODE_CATEGORY_ULTRA (4 Carbon)");
+    const pro = scoreLoginOutput("ok | email=pr***@example.com | 4 Neon");
+    const fast = scoreLoginOutput("ok | MODE_CATEGORY_FAST | 4 Hydrogen");
+    const auto = scoreLoginOutput("ok | logged in");
+
+    assert.equal(ultra.tierLabel, "Ultra (4 Carbon)");
+    assert.equal(ultra.email, "al***@example.com");
+    assert.equal(pro.tierLabel, "Pro (4 Neon)");
+    assert.equal(pro.email, "pr***@example.com");
+    assert.equal(fast.tierLabel, "Fast (4 Hydrogen)");
+    assert.equal(auto.tierLabel, "Auto");
+    assert.equal(auto.email, undefined);
+    assert.ok(ultra.score > pro.score && pro.score > fast.score && fast.score > auto.score);
+  });
+
+  it("parses /agx login arguments", () => {
+    const cfg = normalizeConfig(null);
+    assert.deepEqual(parseLoginArgs(["--authuser", "1"], cfg), { mode: "chrome", browser: "", authuser: "1" });
+    assert.deepEqual(parseLoginArgs(["-u", "2"], cfg), { mode: "chrome", browser: "", authuser: "2" });
+    assert.deepEqual(parseLoginArgs(["u1"], cfg), { mode: "chrome", browser: "", authuser: "1" });
+    assert.deepEqual(parseLoginArgs(["--browser", "zen", "u1"], cfg), { mode: "chrome", browser: "zen", authuser: "1" });
+    assert.deepEqual(parseLoginArgs(["paste"], cfg), { mode: "paste", browser: "", authuser: undefined });
+  });
+
+  it("reads authuser from session_state.json and config.json", () => {
+    const dir = freshHome();
+    try {
+      assert.equal(readLocalAgxAccount(dir), null);
+      writeFileSync(path.join(dir, "config.json"), JSON.stringify({ auth: { authuser: "auto" } }), "utf8");
+      assert.equal(readLocalAgxAccount(dir), null);
+      writeFileSync(path.join(dir, "config.json"), JSON.stringify({ auth: { authuser: "foo" } }), "utf8");
+      assert.equal(readLocalAgxAccount(dir), null);
+      writeFileSync(path.join(dir, "config.json"), JSON.stringify({ auth: { authuser: 2 } }), "utf8");
+      assert.deepEqual(readLocalAgxAccount(dir), { authuser: "2" });
+
+      writeFileSync(
+        path.join(dir, "session_state.json"),
+        JSON.stringify({ authuser: "1", email: "alice@example.com" }),
+        "utf8",
+      );
+      assert.deepEqual(readLocalAgxAccount(dir), { authuser: "1", email: "al***@example.com" });
+
+      writeFileSync(
+        path.join(dir, "session_state.json"),
+        JSON.stringify({ authuser: "1", email: "jo*hnsmith@corp.com" }),
+        "utf8",
+      );
+      assert.deepEqual(readLocalAgxAccount(dir), { authuser: "1", email: "jo***@corp.com" });
+
+      writeFileSync(
+        path.join(dir, "session_state.json"),
+        JSON.stringify({ authuser: "1", email: "al***@example.com" }),
+        "utf8",
+      );
+      assert.deepEqual(readLocalAgxAccount(dir), { authuser: "1", email: "al***@example.com" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("sets the footer status badge for local, account slot, remote, logged out, and handles missing setStatus", async () => {
+    const ctx = testHome();
+    const cookiePath = path.join(ctx.agxHome, "cookie.txt");
+    const sessionPath = path.join(ctx.agxHome, "session_state.json");
+    const configJsonPath = path.join(ctx.agxHome, "config.json");
+    const piConfigPath = getPiAgxConfigPath();
+
+    const events: Array<[string, (event: unknown, ctx: unknown) => unknown]> = [];
+    const pi = {
+      registerProvider: () => {},
+      registerCommand: () => {},
+      on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => events.push([event, handler]),
+    };
+    piAgxExtension(pi as never);
+    const onModelSelect = events.find(([event]) => event === "model_select")?.[1];
+    const onSessionStart = events.find(([event]) => event === "session_start")?.[1];
+    assert.ok(onModelSelect, "model_select handler must be registered");
+    assert.ok(onSessionStart, "session_start handler must be registered");
+
+    const statuses: Array<[string, string | undefined]> = [];
+    const uiCtx = {
+      hasUI: true,
+      ui: { setStatus: (key: string, text: string | undefined) => statuses.push([key, text]) },
+    };
+
+    try {
+      rmSync(cookiePath, { force: true });
+      rmSync(sessionPath, { force: true });
+      rmSync(configJsonPath, { force: true });
+      savePiAgxConfig(normalizeConfig({ mode: "local" }), piConfigPath);
+      await onSessionStart({}, { hasUI: true, model: { provider: "agx" }, ui: uiCtx.ui });
+      assert.deepEqual(statuses.at(-1), ["agx", "agx: logged out"]);
+
+      writeFileSync(cookiePath, "SID=abc\n", "utf8");
+      onModelSelect({ model: { provider: "agx" } }, uiCtx);
+      assert.deepEqual(statuses.at(-1), ["agx", "agx: local"]);
+
+      writeFileSync(sessionPath, JSON.stringify({ authuser: "2", email: "alice@example.com" }), "utf8");
+      onModelSelect({ model: { provider: "agx" } }, uiCtx);
+      assert.deepEqual(statuses.at(-1), ["agx", "agx: u2 · local"]);
+
+      savePiAgxConfig(normalizeConfig({ mode: "remote", remoteUrl: "http://127.0.0.1:9" }), piConfigPath);
+      await onSessionStart({}, { hasUI: true, model: { provider: "agx" }, ui: uiCtx.ui });
+      assert.deepEqual(statuses.at(-1), ["agx", "agx: remote"]);
+
+      onModelSelect({ model: { provider: "anthropic" } }, uiCtx);
+      assert.deepEqual(statuses.at(-1), ["agx", undefined]);
+
+      assert.doesNotThrow(() => {
+        onModelSelect({ model: { provider: "agx" } }, { hasUI: true, ui: {} });
+        onModelSelect({ model: { provider: "agx" } }, {});
+      });
+    } finally {
+      rmSync(cookiePath, { force: true });
+      rmSync(sessionPath, { force: true });
+      rmSync(configJsonPath, { force: true });
+      savePiAgxConfig(normalizeConfig(null), piConfigPath);
+    }
+  });
+
+  it("dispatches /agx menu selections and handles cancel cleanly", async () => {
+    const commands: Array<{ handler: (args: string, ctx: unknown) => Promise<void> }> = [];
+    const pi = {
+      registerProvider: () => {},
+      registerCommand: (_name: string, options: { handler: (args: string, ctx: unknown) => Promise<void> }) =>
+        commands.push(options),
+      on: () => {},
+    };
+    piAgxExtension(pi as never);
+
+    const notes: string[] = [];
+    let menuOptions: string[] = [];
+    await commands[0].handler("menu", {
+      hasUI: true,
+      ui: {
+        notify: (message: string) => notes.push(message),
+        select: async (_title: string, options: string[]) => {
+          menuOptions = options;
+          return "Status";
+        },
+      },
+    });
+    assert.ok(menuOptions.includes("Status"));
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], new RegExp(`^pi-agx ${PI_AGX_VERSION.replace(/\./g, "\\.")}`, "m"));
+
+    notes.length = 0;
+    await commands[0].handler("menu", {
+      hasUI: true,
+      ui: {
+        notify: (message: string) => notes.push(message),
+        select: async () => undefined,
+      },
+    });
+    assert.equal(notes.length, 0);
   });
 });
