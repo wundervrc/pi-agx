@@ -58,13 +58,13 @@ export const DEFAULT_PORT = 18080;
 
 function readPackageVersion(): string {
   try {
-    const pkgPath = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), "package.json");
+    const pkgPath = path.join(getPackageRoot(), "package.json");
     const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: unknown };
     if (typeof parsed.version === "string" && parsed.version.trim()) return parsed.version.trim();
   } catch {
-    // Fall back when loaded from a mirrored temporary copy.
+    // Fall back when package.json is unavailable.
   }
-  return "0.1.2";
+  return "0.1.4";
 }
 
 export const PI_AGX_VERSION = readPackageVersion();
@@ -76,6 +76,8 @@ const PYTHON_PROBE_TIMEOUT_MS = 8000;
 let cachedPython: PythonInfo | null | undefined;
 
 export function getPackageRoot(): string {
+  const fromEnv = (process.env.PI_AGX_PACKAGE_ROOT ?? "").trim();
+  if (fromEnv) return path.resolve(fromEnv);
   // src/runtime.ts -> <package root>. A trailing separator is stripped so
   // `path.dirname` lands on the package root instead of its parent.
   const here = fileURLToPath(import.meta.url);

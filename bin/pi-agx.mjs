@@ -155,6 +155,7 @@ function mirrorTsModules(packageRoot) {
 }
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+process.env.PI_AGX_PACKAGE_ROOT = packageRoot;
 
 // Shared modules use type annotations only; Node 22.6 - 22.17 gate stripping
 // behind a flag, so relaunch once with it before anything else happens.
@@ -186,15 +187,17 @@ const {
   runAgx,
   savePiAgxConfig,
 } = runtime;
-const { checkGatewayHealth, ensureLocalGateway, resolveEndpoint, startLocalGateway, stopLocalGateway } = gateway;
+const { checkGatewayHealth, ensureLocalGateway, resolveEndpoint, stopLocalGateway } = gateway;
 
 /** Capture child output for commands that render their own report. */
 async function runCaptured(command, args) {
   return await new Promise((resolve) => {
     let child;
     try {
-      const useShell = process.platform === "win32" && (command === "pi" || command.endsWith(".cmd") || command.endsWith(".bat"));
-      child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, shell: useShell });
+      const useCmdShim = process.platform === "win32" && (command === "pi" || command.endsWith(".cmd") || command.endsWith(".bat"));
+      const spawnCmd = useCmdShim ? (process.env.ComSpec || "cmd.exe") : command;
+      const spawnArgs = useCmdShim ? ["/d", "/s", "/c", command, ...args] : args;
+      child = spawn(spawnCmd, spawnArgs, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     } catch (err) {
       resolve({ code: 127, stdout: "", stderr: err.message });
       return;

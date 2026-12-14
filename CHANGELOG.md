@@ -2,6 +2,13 @@
 
 All notable changes to pi-agx are documented in this file.
 
+## [0.1.4]
+
+### Fixed
+
+- Preserve `PI_AGX_PACKAGE_ROOT` when loading mirrored modules from `node_modules`, so `vendor/agx.pyz` and `package.json` version always resolve cleanly under `npx pi-agx`.
+- Invoke Windows `.cmd` shims (`pi`) via `cmd.exe /d /s /c` to avoid Node 26 `DEP0190` deprecation warnings.
+
 ## [0.1.3]
 
 ### Fixed
