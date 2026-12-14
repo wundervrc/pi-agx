@@ -32,6 +32,7 @@ import {
   loadPiAgxConfig,
   maskSecret,
   normalizeConfig,
+  PI_AGX_VERSION,
   readLocalGatewayConfig,
   resetPythonCache,
   runAgx,
@@ -601,7 +602,7 @@ describe("Pi extension", () => {
 
     await commands[0].handler("status", uiCtx);
     const report = notes.join("\n");
-    assert.match(report, /^pi-agx 0\.1\.0/m);
+    assert.match(report, new RegExp(`^pi-agx ${PI_AGX_VERSION.replace(/\./g, "\\.")}`, "m"));
     assert.match(report, /mode: remote/);
     assert.match(report, /baseUrl: http:\/\/127\.0\.0\.1:9/);
     assert.match(report, /api: anthropic-messages/);
@@ -622,7 +623,7 @@ describe("Pi extension", () => {
       console.error = originalError;
     }
     assert.equal(notes.length, 0, "headless notifications are not rendered by Pi");
-    assert.match(headlessLogs.join("\n"), /^pi-agx 0\.1\.0/m);
+    assert.match(headlessLogs.join("\n"), new RegExp(`^pi-agx ${PI_AGX_VERSION.replace(/\./g, "\\.")}`, "m"));
 
     // Restore local defaults so later suites do not inherit this remote gateway.
     savePiAgxConfig(normalizeConfig(null), savedFile);
@@ -687,7 +688,7 @@ describe("bin/pi-agx.mjs", () => {
       });
       const result = await runNode([path.join(pkg, "bin", "pi-agx.mjs"), "--version"], { HOME: cliCtx.home });
       assert.equal(result.code, 0, result.stdout + result.stderr);
-      assert.equal(result.stdout.trim(), "0.1.0");
+      assert.equal(result.stdout.trim(), PI_AGX_VERSION);
       assert.equal(result.stderr.trim(), "");
     } finally {
       rmSync(root, { recursive: true, force: true });
