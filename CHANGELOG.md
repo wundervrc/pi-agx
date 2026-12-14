@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to pi-agx are documented in this file.
+
+## [0.1.0]
+
+### Added
+
+- Pi provider `agx` ("AGX (Gemini Web)") served by the bundled agx gateway.
+- `/agx` command with `status`, `login [browser|paste]`, `logout`, `start`,
+  `stop`, `restart`, `models`, `remote <url> [apiKey]`, `local` and
+  `protocol <anthropic|openai>` subcommands.
+- Live model discovery from the gateway with built-in fallback models.
+- `pi-agx` CLI: `doctor`, `setup`/`install`, `login`, `start`, `stop`,
+  `restart`, `status`, `models`, `remote`, `local` and `agx` pass-through.
+- Cross-platform runtime helpers (Linux, macOS, Windows): Python 3 discovery
+  (including the `py -3` launcher), safe config writes and bundled agx
+  invocation.
+- Remote mode for any gateway speaking the Anthropic Messages or OpenAI
+  Completions API.
+- The CLI loads its TypeScript modules from an installed `node_modules` tree
+  too, where Node refuses to strip types; it uses the public
+  `module.stripTypeScriptTypes` API, then Pi's bundled loader, then a
+  transformed temporary copy.
+
+[0.1.0]: https://github.com/wundervrc/pi-agx/releases/tag/v0.1.0

@@ -1,0 +1,51 @@
+{
+  "name": "pi-agx",
+  "version": "0.1.0",
+  "description": "Pi extension and CLI that routes Pi's model picker to Google Gemini models through the local agx gateway (or any compatible remote gateway).",
+  "license": "MIT",
+  "author": "wundervrc",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wundervrc/pi-agx.git"
+  },
+  "homepage": "https://github.com/wundervrc/pi-agx#readme",
+  "bugs": {
+    "url": "https://github.com/wundervrc/pi-agx/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "agx",
+    "gemini",
+    "antigravity",
+    "provider"
+  ],
+  "bin": {
+    "pi-agx": "./bin/pi-agx.mjs"
+  },
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "files": [
+    "src",
+    "bin",
+    "vendor/agx.pyz",
+    "vendor/UPSTREAM-AGX-LICENSE",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "scripts": {
+    "build:agx": "python3 vendor/pack.py",
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  }
+}
