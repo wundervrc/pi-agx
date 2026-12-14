@@ -41,7 +41,7 @@ function stripTypes(code) {
     try {
       // The API is flagged experimental; keep the CLI output clean meanwhile.
       process.emitWarning = silence;
-      return mod.stripTypeScriptTypes(code, { mode: "transform" });
+      return mod.stripTypeScriptTypes(code, { mode: "strip" });
     } finally {
       process.emitWarning = originalEmit;
     }
@@ -193,7 +193,8 @@ async function runCaptured(command, args) {
   return await new Promise((resolve) => {
     let child;
     try {
-      child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      const useShell = process.platform === "win32" && (command === "pi" || command.endsWith(".cmd") || command.endsWith(".bat"));
+      child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, shell: useShell });
     } catch (err) {
       resolve({ code: 127, stdout: "", stderr: err.message });
       return;

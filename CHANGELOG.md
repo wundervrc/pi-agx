@@ -2,6 +2,13 @@
 
 All notable changes to pi-agx are documented in this file.
 
+## [0.1.3]
+
+### Fixed
+
+- Use `mode: "strip"` for `module.stripTypeScriptTypes` so `npx pi-agx` works on Node 26+.
+- Enable shell resolution on Windows when invoking `pi` (`.cmd` shim) in `doctor` and `setup`.
+
 ## [0.1.2]
 
 ### Fixed
